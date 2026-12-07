@@ -133,6 +133,7 @@ header.top{position:sticky;top:0;z-index:30;background:rgba(10,14,19,.96);
 .tg{padding:11px 6px;border-radius:11px;background:var(--bg);border:1px solid var(--line);
   text-align:center;font-size:13px;color:var(--mut)}
 .tg.on{border-color:rgba(240,181,63,.55);background:rgba(240,181,63,.12);color:var(--gold);font-weight:700}
+.tg.soon{opacity:.5;border-style:dashed}
 .acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .acts .btn{padding:12px;font-size:14px}
 .danger{background:rgba(239,77,90,.12);border:1px solid rgba(239,77,90,.4);color:#ffb7bd}
@@ -309,6 +310,7 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
     <button class="tg" id="tgLock">مقفولة</button>
     <button class="tg" id="tgSkip">تخطّي</button>
   </div>
+  <div class="hint hidden" id="dbFlagsHint">الإخفاء والقفل والتخطّي: الزراير دي في الواجهة بس لسه مش بتتكتب في ملف db15 — بنقارن تصديرين من ريسيفرك (قبل وبعد) الأول عشان نتأكد من البايتات، ومفيش تخمين.</div>
   <div class="field" id="posWrap">
     <label>انقلها لرقم (من 1)</label>
     <input id="shPos" type="number" inputmode="numeric" min="1">
@@ -621,7 +623,9 @@ function openChannel(c){
   $('#tgLock').classList.toggle('on',!!c.Lock);
   $('#tgSkip').classList.toggle('on',!!c.Skip);
   $('#shPos').value=c.Index+1;
-  $('#togglesWrap').classList.toggle('hidden',db);
+  $('#togglesWrap').classList.remove('hidden');
+  ['#tgHide','#tgLock','#tgSkip'].forEach(function(s){$(s).classList.toggle('soon',db)});
+  $('#dbFlagsHint').classList.toggle('hidden',!db);
   $('#posWrap').classList.toggle('hidden',db);
   $('#shDel').classList.toggle('hidden',db);
   $('#dbOps').classList.toggle('hidden',!db);
@@ -638,9 +642,13 @@ function nameBytes(){
 }
 $('#shName').addEventListener('input',function(){ if(isDb15()) nameBytes(); });
 function bump(){state.edits++;renderStats();renderList()}
-$('#tgHide').onclick=function(){this.classList.toggle('on')};
-$('#tgLock').onclick=function(){this.classList.toggle('on')};
-$('#tgSkip').onclick=function(){this.classList.toggle('on')};
+function flagTap(btn){
+  if(isDb15()){ toast('الإخفاء والقفل لسه مش مفعّلين في ملفات db15 — بنتأكد من البايتات الأول'); return; }
+  btn.classList.toggle('on');
+}
+$('#tgHide').onclick=function(){flagTap(this)};
+$('#tgLock').onclick=function(){flagTap(this)};
+$('#tgSkip').onclick=function(){flagTap(this)};
 
 $('#shApply').onclick=function(){
   var c=active; if(!c)return;
