@@ -469,8 +469,18 @@ function renderStats(){
   $('#stats').innerHTML=pairs.map(function(p){return '<span class="pill">'+p[0]+' <b>'+p[1]+'</b></span>'}).join('');
 }
 
+function normAr(s){
+  // تطبيع البحث العربي: الأسماء في ملفات الريسيفر مليانة تطويل وتشكيل، والبحث لازم يتجاهلهم
+  return String(s||'')
+    .replace(/[\u0640\u064B-\u0652\u0670\u06D6-\u06ED]/g,'')
+    .replace(/[\u0622\u0623\u0625\u0671]/g,'\u0627')
+    .replace(/\u0649/g,'\u064A')
+    .replace(/\u0629/g,'\u0647')
+    .toLowerCase();
+}
+
 function filtered(){
-  var m=state.model, q=state.q.trim().toLowerCase(), f=state.filter;
+  var m=state.model, q=normAr(state.q.trim()), f=state.filter;
   var out=[];
   for(var i=0;i<m.chs.length;i++){
     var c=m.chs[i];
@@ -480,7 +490,7 @@ function filtered(){
     if(f==='lock'&&!c.Lock)continue;
     if(f==='skip'&&!c.Skip)continue;
     if(q){
-      var hay=(c.Name||'').toLowerCase()+' '+SatCore.satNameOf(m,c).toLowerCase()+' '+(SatCore.tpOf(m,c));
+      var hay=normAr((c.Name||'')+' '+SatCore.satNameOf(m,c)+' '+SatCore.tpOf(m,c));
       if(hay.indexOf(q)===-1)continue;
     }
     out.push(c);
