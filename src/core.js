@@ -525,6 +525,43 @@
     return tail;
   }
 
+  // حذف مجموعة قنوات مرة واحدة (بناء واحد للملف بدل بناء لكل قناة)
+  function deleteDb15Channels(model, list) {
+    var gone = {}, n = 0, k, idx;
+    for (k = 0; k < list.length; k++) {
+      idx = model.chs.indexOf(list[k]);
+      if (idx >= 0) { gone[idx] = true; n++; }
+    }
+    if (!n) return model.bytes;
+    var R = model.chRec;
+    var base = new Uint8Array(model.bytes);
+    var head = base.subarray(0, model.chanStart);
+    var keep = [];
+    for (var i = 0; i < model.chs.length; i++) if (!gone[i]) keep.push(model.chs[i]);
+    model.chs = keep;
+    var tail = new Uint8Array(head.length + R * model.chs.length);
+    tail.set(head, 0);
+    var tv = 0, rd = 0;
+    for (var j = 0; j < model.chs.length; j++) {
+      var c = model.chs[j];
+      tail.set(base.subarray(c._off, c._off + R), model.chanStart + R * j);
+      if (c.TVType === 'TV') tv++; else rd++;
+    }
+    writeU32(tail, DB15_HDR + 8, tv);
+    writeU32(tail, DB15_HDR + 12, rd);
+    model.bytes = tail;
+    for (var q = 0; q < model.chs.length; q++) {
+      var cc = model.chs[q];
+      cc._off = model.chanStart + R * q;
+      cc._nameOff = cc._off + model.nameOff;
+      cc.i = q; cc.TVType = (q < tv) ? 'TV' : 'Radio';
+      cc.Index = (q < tv) ? q : (q - tv);
+      cc._rec = tail.slice(cc._off, cc._off + R);
+    }
+    model.nTV = tv; model.nRadio = rd;
+    return tail;
+  }
+
   // بترجّع نسخة جديدة من الملف بالبايت مع الأسماء المعدّلة — الأصل ما بيتغيّرش
   function patchDb15(model) {
     var out = new Uint8Array(model.bytes);   // نسخة
@@ -631,7 +668,7 @@
     FORMATS: FORMATS, sniff: sniff,
     parseChl: parseChl, serializeChl: serializeChl, serialize: serializeChl,
     parseDb15: parseDb15, patchDb15: patchDb15,
-    rebuildDb15: rebuildDb15, deleteDb15Channel: deleteDb15Channel,
+    rebuildDb15: rebuildDb15, deleteDb15Channel: deleteDb15Channel, deleteDb15Channels: deleteDb15Channels,
     db15ToChl: db15ToChl, mergeDb15: mergeDb15, buildDb15: buildDb15, mergeDb15Bytes: mergeDb15Bytes, chlToDb15: chlToDb15,
     encodeIso6: encodeIso6, decodeIso6: decodeIso6, encodeIso6Lenient: encodeIso6Lenient,
     renumber: renumber, satNameOf: satNameOf, tpOf: tpOf, stats: stats,
