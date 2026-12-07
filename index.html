@@ -97,7 +97,16 @@ header.top{position:sticky;top:0;z-index:30;background:rgba(10,14,19,.96);
 .ch .nm b{display:block;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;
   text-overflow:ellipsis}
 .ch .nm small{color:var(--mut);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
-.ch .flags{display:flex;gap:5px;flex:0 0 auto}
+.ch.sel{background:rgba(240,181,63,.07)}
+.ch .ck{width:20px;height:20px;flex:0 0 auto;border:2px solid #33506b;border-radius:6px;display:none;position:relative}
+#list.selmode .ch .ck{display:block}
+#list.selmode .ch .num{display:none}
+.ch .ck.on{background:var(--gold);border-color:var(--gold)}
+.ch .ck.on:after{content:"";position:absolute;left:5px;top:1px;width:5px;height:10px;border:solid #0b1118;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.selbar{display:flex;gap:6px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);background:rgba(240,181,63,.05)}
+.selbar .cnt{flex:1;font-size:12px;color:var(--mut)}
+.selbar .vbtn{flex:0 0 auto;padding:7px 12px;font-size:12.5px}
+.selbar .vbtn:disabled{opacity:.4}.ch .flags{display:flex;gap:5px;flex:0 0 auto}
 .fg{font-size:10.5px;padding:1px 6px;border-radius:6px;border:1px solid var(--line);color:var(--mut)}
 .fg.hide{color:#f3d9a4;border-color:rgba(240,181,63,.45)}
 .fg.lock{color:#ffc3c8;border-color:rgba(239,77,90,.45)}
@@ -284,6 +293,7 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
       <div class="viewsw">
         <button class="vbtn on" id="vList">قائمة</button>
         <button class="vbtn" id="vTree">شجرة القمر والتردد</button>
+        <button class="vbtn" id="btnSel">تحديد</button>
       </div>
       <div class="viewsw hidden" id="updWrap">
         <button class="vbtn" id="btnUpd">تحديث الترددات من KingOfSat</button>
@@ -297,6 +307,13 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
         <button class="chip" data-k="skip">متخطّاة</button>
       </div>
     </div>
+  </div>
+  <div class="selbar hidden" id="selBar">
+    <div class="cnt" id="selCount">اضغط على القنوات اللي عايزها</div>
+    <button class="vbtn" id="selUp">↑</button>
+    <button class="vbtn" id="selDown">↓</button>
+    <button class="vbtn" id="selDel">حذف</button>
+    <button class="vbtn" id="selCancel">إلغاء</button>
   </div>
   <div class="chlist wrap" id="list"></div>
   <div class="fabbar">
@@ -904,6 +921,43 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
     return tail;
   }
 
+  // حذف مجموعة قنوات مرة واحدة (بناء واحد للملف بدل بناء لكل قناة)
+  function deleteDb15Channels(model, list) {
+    var gone = {}, n = 0, k, idx;
+    for (k = 0; k < list.length; k++) {
+      idx = model.chs.indexOf(list[k]);
+      if (idx >= 0) { gone[idx] = true; n++; }
+    }
+    if (!n) return model.bytes;
+    var R = model.chRec;
+    var base = new Uint8Array(model.bytes);
+    var head = base.subarray(0, model.chanStart);
+    var keep = [];
+    for (var i = 0; i < model.chs.length; i++) if (!gone[i]) keep.push(model.chs[i]);
+    model.chs = keep;
+    var tail = new Uint8Array(head.length + R * model.chs.length);
+    tail.set(head, 0);
+    var tv = 0, rd = 0;
+    for (var j = 0; j < model.chs.length; j++) {
+      var c = model.chs[j];
+      tail.set(base.subarray(c._off, c._off + R), model.chanStart + R * j);
+      if (c.TVType === 'TV') tv++; else rd++;
+    }
+    writeU32(tail, DB15_HDR + 8, tv);
+    writeU32(tail, DB15_HDR + 12, rd);
+    model.bytes = tail;
+    for (var q = 0; q < model.chs.length; q++) {
+      var cc = model.chs[q];
+      cc._off = model.chanStart + R * q;
+      cc._nameOff = cc._off + model.nameOff;
+      cc.i = q; cc.TVType = (q < tv) ? 'TV' : 'Radio';
+      cc.Index = (q < tv) ? q : (q - tv);
+      cc._rec = tail.slice(cc._off, cc._off + R);
+    }
+    model.nTV = tv; model.nRadio = rd;
+    return tail;
+  }
+
   // بترجّع نسخة جديدة من الملف بالبايت مع الأسماء المعدّلة — الأصل ما بيتغيّرش
   function patchDb15(model) {
     var out = new Uint8Array(model.bytes);   // نسخة
@@ -1010,7 +1064,7 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
     FORMATS: FORMATS, sniff: sniff,
     parseChl: parseChl, serializeChl: serializeChl, serialize: serializeChl,
     parseDb15: parseDb15, patchDb15: patchDb15,
-    rebuildDb15: rebuildDb15, deleteDb15Channel: deleteDb15Channel,
+    rebuildDb15: rebuildDb15, deleteDb15Channel: deleteDb15Channel, deleteDb15Channels: deleteDb15Channels,
     db15ToChl: db15ToChl, mergeDb15: mergeDb15, buildDb15: buildDb15, mergeDb15Bytes: mergeDb15Bytes, chlToDb15: chlToDb15,
     encodeIso6: encodeIso6, decodeIso6: decodeIso6, encodeIso6Lenient: encodeIso6Lenient,
     renumber: renumber, satNameOf: satNameOf, tpOf: tpOf, stats: stats,
@@ -1161,6 +1215,7 @@ $('#btnDemo').onclick=function(){
 
 /* ---------- المحرر ---------- */
 function enterEditor(){ show('#scrEdit'); state.filter='all'; state.q=''; $('#q').value='';
+  selMode=false; sel=[]; $('#btnSel').classList.remove('on'); $('#selBar').classList.add('hidden'); $('#list').classList.remove('selmode'); updSelBar();
   document.querySelectorAll('.chip').forEach(function(c){c.classList.toggle('on',c.dataset.k==='all')});
   var note=$('#fmtNote');
   if(isDb15()){
@@ -1216,7 +1271,9 @@ function rowHtml(c){
   if(c.Lock)flags+='<span class="fg lock">مقفولة</span>';
   if(c.Skip)flags+='<span class="fg">تخطّي</span>';
   var meta=SatCore.satNameOf(m,c)+' · '+SatCore.tpOf(m,c);
-  return '<div class="ch'+(c.TVType==='TV'?'':' radio')+'" data-i="'+m.chs.indexOf(c)+'">'+
+  var isOn=selMode&&sel.indexOf(c)>=0;
+  return '<div class="ch'+(c.TVType==='TV'?'':' radio')+(isOn?' sel':'')+'" data-i="'+m.chs.indexOf(c)+'">'+
+    (selMode?'<div class="ck'+(isOn?' on':'')+'"></div>':'')+
     '<div class="num">'+(c.Index+1)+'</div>'+
     '<div class="nm"><b></b><small>'+esc(meta)+'</small></div>'+
     '<div class="flags">'+flags+'</div></div>';
@@ -1239,6 +1296,76 @@ function setView(v){
 }
 $('#vList').onclick=function(){setView('list')};
 $('#vTree').onclick=function(){setView('tree')};
+
+/* ---------- التحديد المتعدد ---------- */
+var selMode=false, sel=[];
+function updSelBar(){
+  var n=sel.length;
+  $('#selCount').textContent = n? (n+' قناة محددة') : 'اضغط على القنوات اللي عايزها';
+  ['#selUp','#selDown','#selDel'].forEach(function(q){ $(q).disabled=!n; });
+}
+function setSelMode(on){
+  selMode=on; sel=[];
+  $('#btnSel').classList.toggle('on',on);
+  $('#selBar').classList.toggle('hidden',!on);
+  $('#list').classList.toggle('selmode',on);
+  updSelBar(); renderList();
+}
+function paintSel(){
+  var rows=$('#list').querySelectorAll('.ch');
+  for(var k=0;k<rows.length;k++){
+    var c=state.model.chs[+rows[k].dataset.i];
+    var on=!!c&&sel.indexOf(c)>=0;
+    rows[k].classList.toggle('sel',on);
+    var ck=rows[k].querySelector('.ck'); if(ck) ck.classList.toggle('on',on);
+  }
+}
+function selToggle(c){
+  if(!c) return;
+  var i=sel.indexOf(c);
+  if(i<0) sel.push(c); else sel.splice(i,1);
+  paintSel(); updSelBar();
+}
+function selSnapshot(){ return new Uint8Array(state.model.bytes); }
+function selUndo(snap){
+  return function(){
+    state.model=SatCore.parseDb15(snap); state.fmt='db15'; state.fileName=state.fileName;
+    sel=[]; updSelBar(); renderStats(); renderList(); toast('تم التراجع');
+  };
+}
+$('#btnSel').onclick=function(){ setSelMode(!selMode) };
+$('#selCancel').onclick=function(){ setSelMode(false) };
+$('#selDel').onclick=function(){
+  if(!sel.length) return;
+  var n=sel.length;
+  if(!confirm('حذف '+n+' قناة من الملف؟ الأصل مش بيتغيّر، بس الترتيب هيتغيّر.')) return;
+  var snap=selSnapshot(), m=state.model;
+  try{
+    if(isDb15()) SatCore.deleteDb15Channels(m, sel.slice());
+    else { sel.slice().forEach(function(c){ SatCore.removeChannel(m,c) }); SatCore.renumber(m); }
+  }catch(e){ toast(e.message||'الحذف ما اشتغلش'); return; }
+  sel=[]; updSelBar(); bump();
+  toast('اتحذفوا: '+n+' قناة', selUndo(snap));
+};
+function bulkMove(dir){
+  var m=state.model, chs=m.chs;
+  var idxs=sel.map(function(c){return chs.indexOf(c)}).filter(function(i){return i>=0}).sort(function(a,b){return a-b});
+  if(!idxs.length) return;
+  var snap=selSnapshot(), moved=0;
+  var order = dir<0 ? idxs : idxs.slice().reverse();
+  order.forEach(function(i){
+    var j=i+dir;
+    if(j<0||j>=chs.length) return;
+    if(chs[j].TVType!==chs[i].TVType) return;
+    if(sel.indexOf(chs[j])>=0) return;
+    var t=chs[j]; chs[j]=chs[i]; chs[i]=t; moved++;
+  });
+  if(!moved){ toast('مش ممكن يتحركوا أكتر من كده'); return; }
+  dbRebuild(); paintSel(); updSelBar();
+  toast('اتحركوا: '+moved+' قناة', selUndo(snap));
+}
+$('#selUp').onclick=function(){ bulkMove(-1) };
+$('#selDown').onclick=function(){ bulkMove(1) };
 
 function renderTree(){
   var list=$('#list'), rows=filtered(), m=state.model;
@@ -1317,7 +1444,9 @@ document.querySelectorAll('.chip').forEach(function(ch){
 });
 $('#list').onclick=function(e){
   var r=e.target.closest('.ch'); if(!r)return;
-  openChannel(state.model.chs[+r.dataset.i]);
+  var c=state.model.chs[+r.dataset.i];
+  if(selMode){ selToggle(c); return; }
+  openChannel(c);
 };
 
 /* ---------- شيت القناة ---------- */
