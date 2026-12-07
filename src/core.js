@@ -567,6 +567,29 @@
     if (ch._off !== undefined) return;      // مش مدعوم في db15 لسه
     ch[key] = val ? 1 : 0;
   }
+
+  /* أعلام الإخفاء/القفل في db15:
+     مكان البت مش معروف لحد ما نقارن تصديرين من نفس الريسيفر (ملف عادي + ملف بعد إخفاء قناة وقفل تانية).
+     أول ما يتأكد، بيتكتب هنا سطر زي:
+        DB15_FLAGS = { Hide: { byte: 0, bit: 0x02 }, Lock: { byte: 0, bit: 0x04 } };
+     ووقتها setDb15Flag بيبدأ يشتغل، والواجهة بتفعّل الزراير. لحد ساعتها مفيش أي كتابة. */
+  var DB15_FLAGS = null;
+  function setDb15Flags(map) { DB15_FLAGS = map || null; return DB15_FLAGS; }
+  function db15FlagsKnown() { return !!(DB15_FLAGS && DB15_FLAGS.Hide && DB15_FLAGS.Lock); }
+  function setDb15Flag(model, ch, key, val) {
+    if (!model || model.fmt !== 'db15' || !db15FlagsKnown()) return false;
+    var f = DB15_FLAGS[key];
+    if (!f || ch._off === undefined) return false;
+    var o = ch._off + f.byte;
+    var cur = model.bytes[o];
+    var v = val ? (cur | f.bit) : (cur & ~f.bit);
+    if (v === cur) return false;
+    var out = new Uint8Array(model.bytes);
+    out[o] = v;
+    model.bytes = out;
+    ch[key] = val ? 1 : 0;
+    return true;
+  }
   function removeChannel(model, ch) {
     if (model.fmt === 'db15') return false;
     var i = model.objs.indexOf(ch);
@@ -603,6 +626,7 @@
     encodeIso6: encodeIso6, decodeIso6: decodeIso6, encodeIso6Lenient: encodeIso6Lenient,
     renumber: renumber, satNameOf: satNameOf, tpOf: tpOf, stats: stats,
     setName: setName, setFlag: setFlag, removeChannel: removeChannel, moveChannel: moveChannel,
+    setDb15Flag: setDb15Flag, setDb15Flags: setDb15Flags, db15FlagsKnown: db15FlagsKnown,
     buildModel: buildModel,
     DB15_NAME_LEN: DB15_NAME_LEN
   };
