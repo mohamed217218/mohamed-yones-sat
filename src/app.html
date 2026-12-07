@@ -285,6 +285,9 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
         <button class="vbtn on" id="vList">قائمة</button>
         <button class="vbtn" id="vTree">شجرة القمر والتردد</button>
       </div>
+      <div class="viewsw hidden" id="updWrap">
+        <button class="vbtn" id="btnUpd">تحديث الترددات من KingOfSat</button>
+      </div>
       <div class="filters" id="filters">
         <button class="chip on" data-k="all">الكل</button>
         <button class="chip" data-k="tv">تلفزيون</button>
@@ -352,6 +355,17 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
   <div class="note" id="svInfo"></div>
   <div class="acts" style="grid-template-columns:1fr">
     <button class="btn save" id="svGo">نزّل الملف</button>
+  </div>
+</div>
+
+<div class="sheet" id="sheetUpd">
+  <div class="grab"></div>
+  <h3>تحديث الترددات</h3>
+  <div class="sub" id="updSub"></div>
+  <div class="note" id="updBody" style="max-height:38vh;overflow:auto;font-size:12.5px;line-height:1.7"></div>
+  <div class="acts">
+    <button class="btn ghost" id="updCancel">إلغاء</button>
+    <button class="btn save" id="updGo">طبّق التحديث</button>
   </div>
 </div>
 
@@ -432,37 +446,42 @@ function openFromBytes(bytes, name){
 }
 
 /* ---------- مكتبة القنوات ---------- */
-var libCache=null;
+var LIB=[
+  {f:'nilesat-B.bin',n:'نايل سات',c:777,s:1,t:80,k:74424,l:'B'},
+  {f:'arabsat-B.bin',n:'عرب سات',c:792,s:3,t:192,k:79908,l:'B'},
+  {f:'hotbird-B.bin',n:'هوت بيرد',c:1467,s:1,t:178,k:141432,l:'B'},
+  {f:'astra-B.bin',n:'أسترا',c:2301,s:3,t:344,k:224208,l:'B'},
+  {f:'eutelsat-B.bin',n:'يوتلسات',c:2711,s:9,t:987,k:285292,l:'B'},
+  {f:'turksat-B.bin',n:'تركي سات',c:586,s:1,t:127,k:58544,l:'B'},
+  {f:'badr-B.bin',n:'بدر',c:725,s:1,t:102,k:70432,l:'B'},
+  {f:'hellas-B.bin',n:'هيلاس سات',c:604,s:1,t:121,k:59984,l:'B'},
+  {f:'thor-B.bin',n:'ثور',c:1027,s:1,t:144,k:99728,l:'B'}
+];
+var libBusy=false;
 function fmtKB(b){ return b<1048576 ? Math.round(b/1024)+' ك.ب' : (b/1048576).toFixed(1)+' م.ب' }
-function renderLib(d){
-  var files=(d.files||[]);
-  $('#libNote').textContent='بيانات KingOfSat بتاريخ '+(d.fetched||'')+' — '+files.length+' ملف جاهز، كل ملف اتجرّب إنه يفتح ويتحفظ بايت-ببايت جوه البرنامج.';
-  $('#libList').innerHTML=files.map(function(f,i){
+function renderLib(){
+  $('#libNote').textContent='ملفات جاهزة متولّدة من بيانات KingOfSat ('+(LIB.length)+' ملف). كل ملف اتجرّب إنه يفتح ويتحفظ بايت-ببايت جوه البرنامج.';
+  $('#libList').innerHTML=LIB.map(function(f,i){
     return '<div class="row" data-i="'+i+'" style="cursor:pointer"><span class="dot ok"></span><div style="flex:1">'+
-      '<b>'+esc(f.name)+'</b><small>'+f.channels+' قناة · '+f.sats+' قمر · '+f.tps+' تردد · '+fmtKB(f.bytes)+
-      (f.layout==='A'?' · تركيب ١ (تجريبي)':'')+'</small></div><span style="color:var(--gold);font-weight:800">افتح</span></div>';
-  }).join('') || '<div class="row"><div><b>المكتبة فاضية</b></div></div>';
+      '<b>'+esc(f.n)+'</b><small>'+f.c+' قناة · '+f.s+' قمر · '+f.t+' تردد · '+fmtKB(f.k)+
+      (f.l==='A'?' · تركيب ١ (تجريبي)':'')+'</small></div><span style="color:var(--gold);font-weight:800">افتح</span></div>';
+  }).join('');
   Array.prototype.forEach.call($('#libList').querySelectorAll('.row[data-i]'),function(row){
     row.onclick=function(){
-      var f=files[+row.dataset.i]; if(!f) return;
-      row.style.opacity=.5;
-      fetch('library/'+f.file,{cache:'no-store'}).then(function(r){ if(!r.ok) throw new Error('missing'); return r.arrayBuffer() })
-       .then(function(b){ row.style.opacity=1; openFromBytes(new Uint8Array(b), f.file); })
-       .catch(function(){ row.style.opacity=1; toast('تعذر تحميل الملف من المكتبة') });
+      var f=LIB[+row.dataset.i]; if(!f||libBusy) return;
+      libBusy=true; row.style.opacity=.5;
+      var cands=['library/'+f.f];
+      for(var k=1;k<=9;k++) cands.push('library/'+k+'-'+f.f);
+      (function tryAt(n){
+        if(n>=cands.length){ libBusy=false; row.style.opacity=1; toast('تعذر تحميل الملف من المكتبة'); return; }
+        fetch(cands[n],{cache:'no-store'}).then(function(r){ if(!r.ok) throw new Error('x'); return r.arrayBuffer() })
+          .then(function(b){ libBusy=false; row.style.opacity=1; openFromBytes(new Uint8Array(b), f.f); })
+          .catch(function(){ tryAt(n+1) });
+      })(0);
     };
   });
 }
-function loadLib(){
-  show('#scrLib');
-  if(libCache){ renderLib(libCache); return }
-  fetch('library/manifest.json',{cache:'no-store'})
-    .then(function(r){ if(!r.ok) throw new Error('missing'); return r.json() })
-    .then(function(d){ libCache=d; renderLib(d) })
-    .catch(function(){
-      $('#libNote').textContent='المكتبة مش مرفوعة على النسخة دي لسه.';
-      $('#libList').innerHTML='<div class="row"><div><b>مفيش ملفات</b><small>هتظهر أول ما ملفات المكتبة تترفع</small></div></div>';
-    });
-}
+function loadLib(){ show('#scrLib'); renderLib(); }
 $('#btnLib').onclick=loadLib;
 $('#btnLibBack').onclick=function(){ show('#scrHome') };
 
@@ -504,6 +523,7 @@ function enterEditor(){ show('#scrEdit'); state.filter='all'; state.q=''; $('#q'
       : 'تركيب الملف: تردد 32 · قناة 88';
     note.textContent='صن بلص db15 — '+lay+'. تعديل الأسماء والترتيب شغال. لو حفظت من غير تعديل الملف بينزل مطابق للأصل بالبايت. الإخفاء والقفل لسه مش مدعومين في db15.';
   }else{ note.classList.add('hidden'); }
+  var uw=$('#updWrap'); if(uw) uw.classList.toggle('hidden',!isDb15());
   renderStats(); renderList(); }
 
 function renderStats(){
@@ -755,6 +775,113 @@ $('#shDel').onclick=function(){
     state.model.chs.splice(ci,0,c);
     SatCore.renumber(state.model); bump(); toast('تم التراجع');
   });
+};
+
+/* ---------- تحديث الترددات من KingOfSat ---------- */
+var tpsData=null, updPlan=null;
+function loadTps(){
+  if(tpsData) return Promise.resolve(tpsData);
+  return fetch('data/tps.json',{cache:'no-store'}).then(function(r){
+    if(!r.ok) throw new Error('ملف بيانات الترددات مش مرفوع');
+    return r.json();
+  }).then(function(d){ tpsData=d; return d; });
+}
+function buildPlan(data){
+  var m=state.model, R=m.tpRec, plan={changed:[],added:[],dead:0,matched:0,sats:[]};
+  var fileBy={}, satTpCount={};
+  for(var i=0;i<m.nTP;i++){
+    var o=m.tpStart+i*R;
+    var f=m.bytes[o+16]|(m.bytes[o+17]<<8), sr=m.bytes[o+18]|(m.bytes[o+19]<<8);
+    var si=(m.bytes[o+20]|(m.bytes[o+21]<<8));
+    var sn=(m.satNames&&m.satNames[si])||'';
+    fileBy[sn+'|'+f]={tpi:i,freq:f,sr:sr,sat:sn};
+    satTpCount[sn]=(satTpCount[sn]||0)+1;
+  }
+  var positions=Object.keys(data.p||{});
+  Object.keys(satTpCount).forEach(function(sn){
+    var mine=Object.keys(fileBy).filter(function(k){return k.indexOf(sn+'|')===0});
+    var best=null,bestHit=0;
+    positions.forEach(function(pos){
+      var hit=0;
+      data.p[pos].forEach(function(t){ if(fileBy[sn+'|'+t[1]]) hit++; });
+      if(hit>bestHit){bestHit=hit;best=pos;}
+    });
+    if(!best||bestHit<5) return;
+    plan.matched++;
+    var st={sat:sn,pos:best,hit:bestHit,add:0,chg:0,dead:0};
+    plan.sats.push(st);
+    var seen={};
+    data.p[best].forEach(function(t){
+      var key=sn+'|'+t[1];
+      seen[key]=1;
+      var cur=fileBy[key];
+      if(!cur){ plan.added.push({sat:sn,freq:t[1],sr:t[3],pol:t[2],pos:best}); st.add++; }
+      else if(Math.abs(cur.sr-t[3])>20){ plan.changed.push({tpi:cur.tpi,sr:t[3],freq:t[1],sat:sn,old:cur.sr,pos:best}); st.chg++; }
+    });
+    mine.forEach(function(k){ if(!seen[k]){ plan.dead++; st.dead++; } });
+  });
+  return plan;
+}
+$('#btnUpd').onclick=function(){
+  toast('بجيب أحدث الترددات…');
+  loadTps().then(function(data){
+    var plan=buildPlan(data);
+    updPlan=plan;
+    if(!plan.matched){ toast('مش عارف أطابق أقمار الملف مع بيانات KingOfSat'); return; }
+    $('#updSub').textContent='البيانات بتاريخ '+(data.d||'')+' — طابقت '+plan.matched+' قمر. الأصل مش بيتغيّر؛ التعديل بيحصل في نسخة جوه البرنامج وبعدها تحفظ.';
+    var html='<b>ترددات جديدة:</b> '+plan.added.length+' · <b>اتغيّر الـSR:</b> '+plan.changed.length+' · <b>مش موجودة عند KingOfSat:</b> '+plan.dead+'<br><br>';
+    html+=plan.sats.map(function(s){
+      return '• '+esc(s.sat)+' ('+s.pos+') — جديد '+s.add+' · متغيّر '+s.chg+' · مش موجود '+s.dead;
+    }).join('<br>');
+    if(plan.added.length){
+      html+='<br><br><b>أول الترددات الجديدة:</b><br>'+plan.added.slice(0,12).map(function(a){
+        return esc(a.sat)+' · '+a.freq+' '+a.pol+' · '+a.sr;
+      }).join('<br>');
+    }
+    if(plan.changed.length){
+      html+='<br><br><b>ترددات اتغيّر فيها الـSR:</b><br>'+plan.changed.slice(0,12).map(function(c){
+        return esc(c.sat)+' · '+c.freq+' · '+c.old+' ← '+c.sr;
+      }).join('<br>');
+    }
+    $('#updBody').innerHTML=html;
+    openSheet('#sheetUpd');
+  }).catch(function(e){ toast(e.message||'تعذر تحميل بيانات الترددات'); });
+};
+$('#updCancel').onclick=closeSheets;
+$('#updGo').onclick=function(){
+  var plan=updPlan; if(!plan){ closeSheets(); return; }
+  try{
+    var m=state.model, R=m.tpRec, hdr=m.bytes.slice(0,m.tpStart);
+    var tps=[];
+    for(var i=0;i<m.nTP;i++) tps.push(m.bytes.slice(m.tpStart+i*R, m.tpStart+(i+1)*R));
+    plan.changed.forEach(function(c){
+      var r=tps[c.tpi]; if(!r) return;
+      r[18]=c.sr&255; r[19]=(c.sr>>8)&255;
+    });
+    plan.added.forEach(function(a){
+      var r=new Uint8Array(R);
+      r[16]=a.freq&255; r[17]=(a.freq>>8)&255;
+      r[18]=a.sr&255; r[19]=(a.sr>>8)&255;
+      var si=(m.satNames||[]).indexOf(a.sat); if(si<0) si=0;
+      r[20]=si&255; r[21]=(si>>8)&255;
+      var idx=tps.length; r[22]=idx&255; r[23]=(idx>>8)&255;
+      r[24]=(a.pol==='H')?1:0; r[27]=1; r[30]=255; r[31]=255;
+      tps.push(r);
+    });
+    var chans=m.bytes.slice(m.chanStart);
+    var total=hdr.length+chans.length;
+    for(var t=0;t<tps.length;t++) total+=tps[t].length;
+    var out=new Uint8Array(total), o=0;
+    out.set(hdr,0); o=hdr.length;
+    for(t=0;t<tps.length;t++){ out.set(tps[t],o); o+=tps[t].length; }
+    out.set(chans,o);
+    var nt=tps.length;
+    out[8]=nt&255; out[9]=(nt>>8)&255; out[10]=(nt>>16)&255; out[11]=(nt>>24)&255;
+    var nm=SatCore.parseDb15(out);
+    state.model=nm; state.fmt=nm.fmt; state.edits=state.edits+1;
+    updPlan=null; closeSheets(); enterEditor();
+    toast('اتحدّث: +'+plan.added.length+' تردد جديد، '+plan.changed.length+' اتعدّل. احفظ الملف عشان ينزل.');
+  }catch(e){ toast('التحديث ما اشتغلش: '+(e.message||'')); }
 };
 
 /* ---------- حفظ ---------- */
