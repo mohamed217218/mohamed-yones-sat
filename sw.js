@@ -1,5 +1,5 @@
 /* Service Worker — يخلّي التطبيق يفتح ويشتغل من غير نت */
-var CACHE = 'mysat-v2';
+var CACHE = 'mysat-v3';
 var ASSETS = ['./', './index.html', './manifest.webmanifest',
   './icon-192.png', './icon-512.png'];
 
@@ -27,6 +27,11 @@ self.addEventListener('fetch', function (e) {
     }).catch(function () {
       return caches.match('./index.html').then(function (r) { return r || caches.match('./'); });
     }));
+    return;
+  }
+  // بيانات الترددات: دايماً من النت (عشان التحديثات توصل) — مفيش كاش
+  if (req.url.indexOf('/data/') !== -1) {
+    e.respondWith(fetch(req).catch(function () { return caches.match(req); }));
     return;
   }
   e.respondWith(caches.match(req).then(function (r) {
