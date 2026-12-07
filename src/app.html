@@ -409,6 +409,10 @@ $('#file').onchange=function(e){
         toast('الصيغة دي لسه مش مدعومة: '+F[s.format].label); return;
       }
       state.model=m; state.fmt=m.fmt; state.fileName=f.name; state.undo=[]; state.edits=0;
+      if(m.fmt==='db15'){
+        var chk=SatCore.rebuildDb15(m);
+        if(!sameBytes(chk, bytes)) toast('تحذير: الملف ده لو اتحفظ ممكن ما يطلعش مطابق للأصل — خُد نسخة من ملفك قبل أي تعديل');
+      }
       enterEditor();
       toast('اتفتح: '+SatCore.stats(m).total+' قناة');
     }catch(err){ toast(err.message||'الملف ده مش صيغة أعرف أقراها'); }
@@ -450,7 +454,10 @@ function enterEditor(){ show('#scrEdit'); state.filter='all'; state.q=''; $('#q'
   var note=$('#fmtNote');
   if(isDb15()){
     note.classList.remove('hidden');
-    note.textContent='صن بلص db15: تعديل الأسماء شغال، والترتيب والحذف شغالين (تجريبي — جرّب على ريسيفرك وأنت حافظ نسخة). الإخفاء والقفل لسه مش مدعومين.';
+    var lay = (state.model.layout==='B')
+      ? 'تركيب الملف: هيدر 24 · قمر 36 · تردد 36 · قناة 92'
+      : 'تركيب الملف: تردد 32 · قناة 88';
+    note.textContent='صن بلص db15 — '+lay+'. تعديل الأسماء والترتيب شغال. لو حفظت من غير تعديل الملف بينزل مطابق للأصل بالبايت. الإخفاء والقفل لسه مش مدعومين في db15.';
   }else{ note.classList.add('hidden'); }
   renderStats(); renderList(); }
 
@@ -493,6 +500,11 @@ function rowHtml(c){
     '<div class="flags">'+flags+'</div></div>';
 }
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function sameBytes(a,b){
+  if(a.length!==b.length) return false;
+  for(var i=0;i<a.length;i++) if(a[i]!==b[i]) return false;
+  return true;
+}
 
 var cur=[];
 state.view='list';
@@ -609,10 +621,10 @@ function openChannel(c){
 }
 function nameBytes(){
   var v=$('#shName').value, enc=SatCore.encodeIso6(v);
-  var n=enc?enc.length:'—';
+  var room=(active&&active._room)?active._room:SatCore.DB15_NAME_LEN;
   var el=$('#byteHint');
-  el.textContent='الاسم: '+(enc?enc.length+' بايت من '+SatCore.DB15_NAME_LEN:(v.length+' حرف — فيه حرف مش مدعوم في صن بلص'));
-  el.style.color = (!enc || (enc && enc.length>SatCore.DB15_NAME_LEN)) ? '#ff9aa2' : '#8ba0b5';
+  el.textContent='الاسم: '+(enc?enc.length+' بايت من '+room:(v.length+' حرف — فيه حرف مش مدعوم في صن بلص'));
+  el.style.color = (!enc || (enc && enc.length>room)) ? '#ff9aa2' : '#8ba0b5';
 }
 $('#shName').addEventListener('input',function(){ if(isDb15()) nameBytes(); });
 function bump(){state.edits++;renderStats();renderList()}
@@ -626,8 +638,9 @@ $('#shApply').onclick=function(){
   var newName=$('#shName').value;
   if(isDb15()){
     var enc=SatCore.encodeIso6(newName);
+    var room=(c._room||SatCore.DB15_NAME_LEN);
     if(!enc){ toast('الاسم فيه حرف مش موجود في ترميز صن بلص (جرّب حروف عربية أو إنجليزي أو أرقام)'); return; }
-    if(enc.length>SatCore.DB15_NAME_LEN){ toast('الاسم أطول من '+SatCore.DB15_NAME_LEN+' بايت'); return; }
+    if(enc.length>room){ toast('الاسم أطول من '+room+' بايت'); return; }
     if(newName!==c.Name){ SatCore.setName(state.model,c,newName); bump(); toast('تم التعديل'); }
     closeSheets(); return;
   }
