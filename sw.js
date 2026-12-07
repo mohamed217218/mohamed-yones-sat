@@ -1,5 +1,5 @@
 /* Service Worker — يخلّي التطبيق يفتح ويشتغل من غير نت */
-var CACHE = 'mysat-v3';
+var CACHE = 'mysat-v4';
 var ASSETS = ['./', './index.html', './manifest.webmanifest',
   './icon-192.png', './icon-512.png'];
 
@@ -20,7 +20,7 @@ self.addEventListener('fetch', function (e) {
   if (req.method !== 'GET') return;
   // صفحات: جرّب النت الأول، ولو مفيش نت هات من الكاش
   if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).then(function (r) {
+    e.respondWith(fetch(req, { cache: 'reload' }).then(function (r) {
       var cp = r.clone();
       caches.open(CACHE).then(function (c) { c.put('./index.html', cp); });
       return r;
