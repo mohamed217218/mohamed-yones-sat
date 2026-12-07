@@ -204,9 +204,9 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
       <h3>ملف تجريبي</h3>
       <p>جرّب التعديل من غير ما تفتح ملف</p>
     </div>
-    <div class="card">
-      <h3>صن بلص db15</h3>
-      <p>ملفات .bin — تعديل الأسماء</p>
+    <div class="card" id="btnLib" style="cursor:pointer">
+      <h3>مكتبة القنوات</h3>
+      <p>ملفات جاهزة من KingOfSat — نايل سات، هوت بيرد، أسترا وغيرهم</p>
     </div>
     <div class="card" id="btnTools" style="cursor:pointer">
       <h3>تحويل ودمج</h3>
@@ -225,6 +225,16 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
   <div class="note warn">
     التطبيق ده بيعدّل ملفك ويحفظه في ملف جديد. جرّبه على ريسيفرك وأنت حافظ نسخة من ملفك الأصلي.
   </div>
+</main>
+
+<main id="scrLib" class="wrap hidden">
+  <div class="tbar">
+    <button class="iconbtn" id="btnLibBack">&#8594;</button>
+    <h2>مكتبة ملفات القنوات</h2>
+  </div>
+  <div class="note" id="libNote">بيتحمّل…</div>
+  <div class="list" id="libList"><div class="row"><div><b>بيتحمّل…</b></div></div></div>
+  <div class="note warn">الملفات دي قايمة بداية من بيانات الأقمار. خُد نسخة من ملفك الأصلي قبل ما تجرّب أي ملف على ريسيفرك.</div>
 </main>
 
 <main id="scrTools" class="wrap hidden">
@@ -714,12 +724,22 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
 
   // اسم القناة: ISO-8859-6، ولو فيه بايت مش معروف بنجرّب UTF-8 (بعض الملفات بتخلط الترميزين)
   function decodeDb15Name(raw) {
+    // لو البايتات كلها UTF-8 سليمة وفيها حروف عربي/غير إنجليزي، نقراها UTF-8 على طول.
+    // غير كده ISO-8859-6 (ترميز صن بلص) — من غير أي اختيار من المستخدم.
+    var hasHigh = false;
+    for (var i = 0; i < raw.length; i++) if (raw[i] >= 0x80) { hasHigh = true; break; }
+    if (hasHigh && typeof TextDecoder !== 'undefined') {
+      try {
+        var u = new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(raw));
+        if (u && u.indexOf('\uFFFD') === -1 && /[^\u0000-\u024F]/.test(u)) return u;
+      } catch (e) {}
+    }
     var s = decodeIso6(raw);
     if (s.indexOf('\uFFFD') === -1) return s;
     try {
       if (typeof TextDecoder !== 'undefined') {
-        var u = new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(raw));
-        if (u && u.indexOf('\uFFFD') === -1) return u;
+        var u2 = new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(raw));
+        if (u2 && u2.indexOf('\uFFFD') === -1) return u2;
       }
     } catch (e) {}
     return s;
@@ -1012,7 +1032,7 @@ function toast(msg,undoFn){
   clearTimeout(toast._t);
   toast._t=setTimeout(function(){t.classList.remove('on')},undoFn?5000:2600);
 }
-function show(id){['#scrHome','#scrEdit','#scrTools'].forEach(function(s){$(s).classList.add('hidden')});$(id).classList.remove('hidden');window.scrollTo(0,0)}
+function show(id){['#scrHome','#scrEdit','#scrTools','#scrLib'].forEach(function(s){$(s).classList.add('hidden')});$(id).classList.remove('hidden');window.scrollTo(0,0)}
 function openSheet(id){$('#scrim').classList.add('on');$(id).classList.add('on')}
 function closeSheets(){$('#scrim').classList.remove('on');$('#sheetCh').classList.remove('on');$('#sheetSave').classList.remove('on')}
 $('#scrim').onclick=closeSheets;
@@ -1035,30 +1055,63 @@ $('#btnOpen').onclick=function(){$('#file').click()};
 $('#file').onchange=function(e){
   var f=e.target.files[0]; if(!f) return;
   var fr=new FileReader();
-  fr.onload=function(){
-    var bytes=new Uint8Array(fr.result);
-    var s=SatCore.sniff(bytes);
-    try{
-      var m;
-      if(s.format==='chmax'){
-        m=SatCore.parseChl(new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/,''));
-      }else if(s.format==='sunplus'){
-        m=SatCore.parseDb15(bytes);
-      }else{
-        toast('الصيغة دي لسه مش مدعومة: '+F[s.format].label); return;
-      }
-      state.model=m; state.fmt=m.fmt; state.fileName=f.name; state.undo=[]; state.edits=0;
-      if(m.fmt==='db15'){
-        var chk=SatCore.rebuildDb15(m);
-        if(!sameBytes(chk, bytes)) toast('تحذير: الملف ده لو اتحفظ ممكن ما يطلعش مطابق للأصل — خُد نسخة من ملفك قبل أي تعديل');
-      }
-      enterEditor();
-      toast('اتفتح: '+SatCore.stats(m).total+' قناة');
-    }catch(err){ toast(err.message||'الملف ده مش صيغة أعرف أقراها'); }
-  };
+  fr.onload=function(){ openFromBytes(new Uint8Array(fr.result), f.name); };
   fr.readAsArrayBuffer(f);
   e.target.value='';
 };
+
+/* ---------- فتح من بايتات (ملف من الجهاز أو من المكتبة) ---------- */
+function openFromBytes(bytes, name){
+  var s=SatCore.sniff(bytes), m;
+  try{
+    if(s.format==='chmax') m=SatCore.parseChl(new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/,''));
+    else if(s.format==='sunplus') m=SatCore.parseDb15(bytes);
+    else { toast('الصيغة دي لسه مش مدعومة: '+F[s.format].label); return false; }
+    state.model=m; state.fmt=m.fmt; state.fileName=name; state.undo=[]; state.edits=0;
+    if(m.fmt==='db15'){
+      var chk=SatCore.rebuildDb15(m);
+      if(!sameBytes(chk, bytes)) toast('تحذير: الملف ده لو اتحفظ ممكن ما يطلعش مطابق للأصل — خُد نسخة من ملفك قبل أي تعديل');
+    }
+    enterEditor();
+    toast('اتفتح: '+SatCore.stats(m).total+' قناة');
+    return true;
+  }catch(err){ toast(err.message||'الملف ده مش صيغة أعرف أقراها'); return false; }
+}
+
+/* ---------- مكتبة القنوات ---------- */
+var libCache=null;
+function fmtKB(b){ return b<1048576 ? Math.round(b/1024)+' ك.ب' : (b/1048576).toFixed(1)+' م.ب' }
+function renderLib(d){
+  var files=(d.files||[]);
+  $('#libNote').textContent='بيانات KingOfSat بتاريخ '+(d.fetched||'')+' — '+files.length+' ملف جاهز، كل ملف اتجرّب إنه يفتح ويتحفظ بايت-ببايت جوه البرنامج.';
+  $('#libList').innerHTML=files.map(function(f,i){
+    return '<div class="row" data-i="'+i+'" style="cursor:pointer"><span class="dot ok"></span><div style="flex:1">'+
+      '<b>'+esc(f.name)+'</b><small>'+f.channels+' قناة · '+f.sats+' قمر · '+f.tps+' تردد · '+fmtKB(f.bytes)+
+      (f.layout==='A'?' · تركيب ١ (تجريبي)':'')+'</small></div><span style="color:var(--gold);font-weight:800">افتح</span></div>';
+  }).join('') || '<div class="row"><div><b>المكتبة فاضية</b></div></div>';
+  Array.prototype.forEach.call($('#libList').querySelectorAll('.row[data-i]'),function(row){
+    row.onclick=function(){
+      var f=files[+row.dataset.i]; if(!f) return;
+      row.style.opacity=.5;
+      fetch('library/'+f.file,{cache:'no-store'}).then(function(r){ if(!r.ok) throw new Error('missing'); return r.arrayBuffer() })
+       .then(function(b){ row.style.opacity=1; openFromBytes(new Uint8Array(b), f.file); })
+       .catch(function(){ row.style.opacity=1; toast('تعذر تحميل الملف من المكتبة') });
+    };
+  });
+}
+function loadLib(){
+  show('#scrLib');
+  if(libCache){ renderLib(libCache); return }
+  fetch('library/manifest.json',{cache:'no-store'})
+    .then(function(r){ if(!r.ok) throw new Error('missing'); return r.json() })
+    .then(function(d){ libCache=d; renderLib(d) })
+    .catch(function(){
+      $('#libNote').textContent='المكتبة مش مرفوعة على النسخة دي لسه.';
+      $('#libList').innerHTML='<div class="row"><div><b>مفيش ملفات</b><small>هتظهر أول ما ملفات المكتبة تترفع</small></div></div>';
+    });
+}
+$('#btnLib').onclick=loadLib;
+$('#btnLibBack').onclick=function(){ show('#scrHome') };
 
 /* ---------- ملف تجريبي ---------- */
 $('#btnDemo').onclick=function(){
