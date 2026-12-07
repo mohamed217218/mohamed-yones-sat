@@ -1095,11 +1095,6 @@ function openFromBytes(bytes, name){
 /* ---------- مكتبة القنوات ---------- */
 var LIB=[
   {f:'nilesat-B.bin',n:'نايل سات',c:777,s:1,t:80,k:74424,l:'B'},
-  {f:'arabsat-B.bin',n:'عرب سات',c:792,s:3,t:192,k:79908,l:'B'},
-  {f:'hotbird-B.bin',n:'هوت بيرد',c:1467,s:1,t:178,k:141432,l:'B'},
-  {f:'astra-B.bin',n:'أسترا',c:2301,s:3,t:344,k:224208,l:'B'},
-  {f:'eutelsat-B.bin',n:'يوتلسات',c:2711,s:9,t:987,k:285292,l:'B'},
-  {f:'turksat-B.bin',n:'تركي سات',c:586,s:1,t:127,k:58544,l:'B'},
   {f:'badr-B.bin',n:'بدر',c:725,s:1,t:102,k:70432,l:'B'},
   {f:'hellas-B.bin',n:'هيلاس سات',c:604,s:1,t:121,k:59984,l:'B'},
   {f:'thor-B.bin',n:'ثور',c:1027,s:1,t:144,k:99728,l:'B'}
@@ -1118,7 +1113,7 @@ function renderLib(){
       var f=LIB[+row.dataset.i]; if(!f||libBusy) return;
       libBusy=true; row.style.opacity=.5;
       var cands=['library/'+f.f];
-      for(var k=1;k<=9;k++) cands.push('library/'+k+'-'+f.f);
+      for(var k=1;k<=12;k++) cands.push('library/'+k+'-'+f.f);
       (function tryAt(n){
         if(n>=cands.length){ libBusy=false; row.style.opacity=1; toast('تعذر تحميل الملف من المكتبة'); return; }
         fetch(cands[n],{cache:'no-store'}).then(function(r){ if(!r.ok) throw new Error('x'); return r.arrayBuffer() })
