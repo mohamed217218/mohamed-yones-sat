@@ -1726,7 +1726,7 @@ function licClear(){
 function requireLic(){
   if(licState.ok) return true;
   $('#licDev').textContent=deviceId();
-  $('#licMsg').innerHTML='رقم الجهاز: <b>'+deviceId()+'</b>';
+  $('#licMsg').innerHTML='رقم الجهاز: <b id="licDev">'+deviceId()+'</b>';
   $('#licCode').value='';
   openSheet('#sheetAct');
   return false;
