@@ -133,6 +133,7 @@ header.top{position:sticky;top:0;z-index:30;background:rgba(10,14,19,.96);
 .tg{padding:11px 6px;border-radius:11px;background:var(--bg);border:1px solid var(--line);
   text-align:center;font-size:13px;color:var(--mut)}
 .tg.on{border-color:rgba(240,181,63,.55);background:rgba(240,181,63,.12);color:var(--gold);font-weight:700}
+.tg.soon{opacity:.5;border-style:dashed}
 .acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .acts .btn{padding:12px;font-size:14px}
 .danger{background:rgba(239,77,90,.12);border:1px solid rgba(239,77,90,.4);color:#ffb7bd}
@@ -309,6 +310,7 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
     <button class="tg" id="tgLock">مقفولة</button>
     <button class="tg" id="tgSkip">تخطّي</button>
   </div>
+  <div class="hint hidden" id="dbFlagsHint">الإخفاء والقفل والتخطّي: الزراير دي في الواجهة بس لسه مش بتتكتب في ملف db15 — بنقارن تصديرين من ريسيفرك (قبل وبعد) الأول عشان نتأكد من البايتات، ومفيش تخمين.</div>
   <div class="field" id="posWrap">
     <label>انقلها لرقم (من 1)</label>
     <input id="shPos" type="number" inputmode="numeric" min="1">
@@ -920,6 +922,29 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
     if (ch._off !== undefined) return;      // مش مدعوم في db15 لسه
     ch[key] = val ? 1 : 0;
   }
+
+  /* أعلام الإخفاء/القفل في db15:
+     مكان البت مش معروف لحد ما نقارن تصديرين من نفس الريسيفر (ملف عادي + ملف بعد إخفاء قناة وقفل تانية).
+     أول ما يتأكد، بيتكتب هنا سطر زي:
+        DB15_FLAGS = { Hide: { byte: 0, bit: 0x02 }, Lock: { byte: 0, bit: 0x04 } };
+     ووقتها setDb15Flag بيبدأ يشتغل، والواجهة بتفعّل الزراير. لحد ساعتها مفيش أي كتابة. */
+  var DB15_FLAGS = null;
+  function setDb15Flags(map) { DB15_FLAGS = map || null; return DB15_FLAGS; }
+  function db15FlagsKnown() { return !!(DB15_FLAGS && DB15_FLAGS.Hide && DB15_FLAGS.Lock); }
+  function setDb15Flag(model, ch, key, val) {
+    if (!model || model.fmt !== 'db15' || !db15FlagsKnown()) return false;
+    var f = DB15_FLAGS[key];
+    if (!f || ch._off === undefined) return false;
+    var o = ch._off + f.byte;
+    var cur = model.bytes[o];
+    var v = val ? (cur | f.bit) : (cur & ~f.bit);
+    if (v === cur) return false;
+    var out = new Uint8Array(model.bytes);
+    out[o] = v;
+    model.bytes = out;
+    ch[key] = val ? 1 : 0;
+    return true;
+  }
   function removeChannel(model, ch) {
     if (model.fmt === 'db15') return false;
     var i = model.objs.indexOf(ch);
@@ -956,6 +981,7 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
     encodeIso6: encodeIso6, decodeIso6: decodeIso6, encodeIso6Lenient: encodeIso6Lenient,
     renumber: renumber, satNameOf: satNameOf, tpOf: tpOf, stats: stats,
     setName: setName, setFlag: setFlag, removeChannel: removeChannel, moveChannel: moveChannel,
+    setDb15Flag: setDb15Flag, setDb15Flags: setDb15Flags, db15FlagsKnown: db15FlagsKnown,
     buildModel: buildModel,
     DB15_NAME_LEN: DB15_NAME_LEN
   };
@@ -1234,7 +1260,9 @@ function openChannel(c){
   $('#tgLock').classList.toggle('on',!!c.Lock);
   $('#tgSkip').classList.toggle('on',!!c.Skip);
   $('#shPos').value=c.Index+1;
-  $('#togglesWrap').classList.toggle('hidden',db);
+  $('#togglesWrap').classList.remove('hidden');
+  ['#tgHide','#tgLock','#tgSkip'].forEach(function(s){$(s).classList.toggle('soon',db)});
+  $('#dbFlagsHint').classList.toggle('hidden',!db);
   $('#posWrap').classList.toggle('hidden',db);
   $('#shDel').classList.toggle('hidden',db);
   $('#dbOps').classList.toggle('hidden',!db);
@@ -1251,9 +1279,13 @@ function nameBytes(){
 }
 $('#shName').addEventListener('input',function(){ if(isDb15()) nameBytes(); });
 function bump(){state.edits++;renderStats();renderList()}
-$('#tgHide').onclick=function(){this.classList.toggle('on')};
-$('#tgLock').onclick=function(){this.classList.toggle('on')};
-$('#tgSkip').onclick=function(){this.classList.toggle('on')};
+function flagTap(btn){
+  if(isDb15()){ toast('الإخفاء والقفل لسه مش مفعّلين في ملفات db15 — بنتأكد من البايتات الأول'); return; }
+  btn.classList.toggle('on');
+}
+$('#tgHide').onclick=function(){flagTap(this)};
+$('#tgLock').onclick=function(){flagTap(this)};
+$('#tgSkip').onclick=function(){flagTap(this)};
 
 $('#shApply').onclick=function(){
   var c=active; if(!c)return;
