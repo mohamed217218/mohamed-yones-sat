@@ -359,12 +359,22 @@
 
   // اسم القناة: ISO-8859-6، ولو فيه بايت مش معروف بنجرّب UTF-8 (بعض الملفات بتخلط الترميزين)
   function decodeDb15Name(raw) {
+    // لو البايتات كلها UTF-8 سليمة وفيها حروف عربي/غير إنجليزي، نقراها UTF-8 على طول.
+    // غير كده ISO-8859-6 (ترميز صن بلص) — من غير أي اختيار من المستخدم.
+    var hasHigh = false;
+    for (var i = 0; i < raw.length; i++) if (raw[i] >= 0x80) { hasHigh = true; break; }
+    if (hasHigh && typeof TextDecoder !== 'undefined') {
+      try {
+        var u = new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(raw));
+        if (u && u.indexOf('\uFFFD') === -1 && /[^\u0000-\u024F]/.test(u)) return u;
+      } catch (e) {}
+    }
     var s = decodeIso6(raw);
     if (s.indexOf('\uFFFD') === -1) return s;
     try {
       if (typeof TextDecoder !== 'undefined') {
-        var u = new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(raw));
-        if (u && u.indexOf('\uFFFD') === -1) return u;
+        var u2 = new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(raw));
+        if (u2 && u2.indexOf('\uFFFD') === -1) return u2;
       }
     } catch (e) {}
     return s;
