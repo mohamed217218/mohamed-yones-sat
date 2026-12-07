@@ -463,14 +463,22 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
       if (!(key in tpMap)) { tpMap[key] = tps.length; tps.push({ sat: sn, freq: c._freq || 0, sr: c._sr || 0 }); satSet[sn] = 1; }
     }
     var headLen = headerModel.tpStart;
-    var chanStart = headLen + DB15_TP_REC * tps.length;
-    var out = new Uint8Array(chanStart + DB15_REC * chs.length);
+    var tpRec = headerModel.tpRec || DB15_TP_REC, chRec = headerModel.chRec || DB15_REC;
+    var chanStart = headLen + tpRec * tps.length;
+    var out = new Uint8Array(chanStart + chRec * chs.length);
     out.set(src.subarray(0, headLen), 0);
-    var tpl = src.subarray(headerModel.tpStart, headerModel.tpStart + DB15_TP_REC);
+    var tpl = src.subarray(headerModel.tpStart, headerModel.tpStart + tpRec);
+    var satList = headerModel.satNames || [];
     for (var t = 0; t < tps.length; t++) {
-      var o = headLen + DB15_TP_REC * t, T = tps[t];
+      var o = headLen + tpRec * t, T = tps[t];
       out.set(tpl, o);
-      for (var q = 0; q < 16; q++) out[o + q] = (q < T.sat.length) ? (T.sat.charCodeAt(q) & 255) : 0;
+      if (satList.length) {
+        // التركيب التاني: سجل التردد بيشاور على جدول الأقمار (صفر-الأساس)
+        var si = satList.indexOf(T.sat); if (si < 0) si = 0;
+        out[o + 20] = si & 255; out[o + 21] = (si >> 8) & 255;
+      } else {
+        for (var q = 0; q < 16; q++) out[o + q] = (q < T.sat.length) ? (T.sat.charCodeAt(q) & 255) : 0;
+      }
       out[o + 16] = T.freq & 255; out[o + 17] = (T.freq >> 8) & 255;
       out[o + 18] = T.sr & 255;  out[o + 19] = (T.sr >> 8) & 255;
       out[o + 22] = t & 255;     out[o + 23] = (t >> 8) & 255;
@@ -479,7 +487,7 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
     for (var k = 0; k < chs.length; k++) {
       var ch = chs[k];
       if (!ch._rec) throw new Error('سجل القناة ناقص — اقرأ الملف من جديد');
-      var ro = chanStart + DB15_REC * k;
+      var ro = chanStart + chRec * k;
       out.set(ch._rec, ro);
       var key2 = ((ch._sat || '').trim() || 'UNKNOWN') + '|' + (ch._freq || 0) + '|' + (ch._sr || 0);
       var ti = tpMap[key2] || 0;
@@ -553,14 +561,16 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
       var tp = chl.tpById[c.TPIndex];
       var sat = tp ? chl.sats[tp.SatIndex] : null;
       var enc = encodeIso6(c.Name || '') || encodeIso6Lenient(c.Name || '');
-      if (!enc || enc.length > DB15_NAME_LEN) { bad.push(c.Name || '(بدون اسم)'); continue; }
+      var tplRoom = tpl.nameLen || DB15_NAME_LEN, tplOff = tpl.nameOff || DB15_NAME_OFF;
+      if (!enc || enc.length > tplRoom) { bad.push(c.Name || '(بدون اسم)'); continue; }
       var rec = new Uint8Array(tplRec);
-      for (var k = 0; k < DB15_NAME_LEN; k++) rec[DB15_NAME_OFF + k] = (k < enc.length) ? enc[k] : 0;
+      for (var k = 0; k < tplRoom; k++) rec[tplOff + k] = (k < enc.length) ? enc[k] : 0;
       rec[0x2E] = (c.SID || 0) & 255; rec[0x2F] = ((c.SID || 0) >> 8) & 255;
       writeU32(rec, 0x38, c.VideoPID || 0);
       var ap = (c.Audio && c.Audio.length) ? (c.Audio[0].PID || 0) : 0;
       writeU32(rec, 0x40, ap);
       out.push({ TVType: (c.TVType === 'TV') ? 'TV' : 'Radio', Name: c.Name, _rec: rec,
+        _pre: [], _room: tplRoom,
         _sat: sat ? String(sat.Name).trim() : '', _freq: tp ? tp.Freq : 0, _sr: tp ? tp.SR : 0 });
     }
     return { bytes: buildDb15(out, tpl), count: out.length, skipped: bad };
@@ -658,15 +668,60 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
   }
 
   var DB15_MAGIC = 'db15';
-  var DB15_REC = 88;        // حجم سجل القناة
-  var DB15_NAME_OFF = 3;    // بداية الاسم داخل السجل
-  var DB15_NAME_LEN = 41;   // طول خانة الاسم بالبايت
-  var DB15_TP_REC = 32;     // حجم سجل التردد
   var DB15_HDR = 0x04;      // أول عدد في الهيدر
+
+  /* فيه أكتر من تركيب لملفات db15. الفرق في مقاسات السجلات ومكان الاسم،
+     والباقي (ترقيم التردد عند +0x2C، SID عند +0x2E، VideoPID +0x38، AudioPID +0x40)
+     واحد في الاتنين — لأن خانة الاسم بتخلص عند +44 في الحالتين. */
+  // التركيب الأول: تردد 32 بايت، قناة 88 بايت، مفيش جدول أقمار (اسم القمر جوه سجل التردد)
+  var DB15_A = { id: 'A', satRec: 0, tpRec: 32, chRec: 88, nameOff: 3, nameLen: 41,
+    satTable: false, tpSatOff: -1, tpFreqOff: 16, tpSrOff: 18, tpNameLen: 16 };
+  // التركيب التاني (ملف محمد): هيدر 24 بايت، قمر 36، تردد 36، قناة 92، وفيه جدول أقمار
+  // الاسم بيبدأ عند +2 (42 بايت) وبيسبقه أحياناً بايتات تحكّم صغيرة بنحتفظ بيها
+  var DB15_B = { id: 'B', satRec: 36, tpRec: 36, chRec: 92, nameOff: 2, nameLen: 42,
+    satTable: true, satNameOff: 5, satNameLen: 19, tpSatOff: 20, tpFreqOff: 16, tpSrOff: 18, tpNameLen: 16, hdr: 24 };
+  // أسماء ثابتة للاستخدام القديم (التركيب الأول)
+  var DB15_REC = DB15_A.chRec;
+  var DB15_NAME_OFF = DB15_A.nameOff;
+  var DB15_NAME_LEN = DB15_A.nameLen;
+  var DB15_TP_REC = DB15_A.tpRec;
 
   function u32(d, o) { return (d[o] | (d[o + 1] << 8) | (d[o + 2] << 16) | (d[o + 3] << 24)) >>> 0; }
   function u16(d, o) { return d[o] | (d[o + 1] << 8); }
   function writeU32(d, o, v) { d[o] = v & 255; d[o + 1] = (v >>> 8) & 255; d[o + 2] = (v >>> 16) & 255; d[o + 3] = (v >>> 24) & 255; }
+
+  // بيختار التركيب: لو الملف مقاسه بالظبط 24 + 36×أقمار + 36×تردد + 92×قناة يبقى التركيب التاني
+  function db15Layout(d, nTP, nTV, nRadio, nSat) {
+    var total = nTV + nRadio;
+    if (nSat > 0 && d.length === DB15_B.hdr + DB15_B.satRec * nSat +
+        DB15_B.tpRec * nTP + DB15_B.chRec * total) return DB15_B;
+    return DB15_A;
+  }
+
+  function readRawName(d, off, len) {
+    var raw = [];
+    for (var k = 0; k < len && d[off + k] !== 0; k++) raw.push(d[off + k]);
+    return raw;
+  }
+  // في التركيب التاني الاسم بيسبقه ساعات بايتات تحكّم (< 0x20). بنفصلها ونحتفظ بيها زي ما هي
+  function splitCtrl(raw) {
+    var p = 0;
+    while (p < raw.length && raw[p] < 0x20) p++;
+    return p;
+  }
+
+  // اسم القناة: ISO-8859-6، ولو فيه بايت مش معروف بنجرّب UTF-8 (بعض الملفات بتخلط الترميزين)
+  function decodeDb15Name(raw) {
+    var s = decodeIso6(raw);
+    if (s.indexOf('\uFFFD') === -1) return s;
+    try {
+      if (typeof TextDecoder !== 'undefined') {
+        var u = new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(raw));
+        if (u && u.indexOf('\uFFFD') === -1) return u;
+      }
+    } catch (e) {}
+    return s;
+  }
 
   function parseDb15(bytes) {
     var d = bytes;
@@ -676,36 +731,67 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
         nSat = u32(d, DB15_HDR + 16);
     var total = nTV + nRadio;
     if (!(total > 0) || total > 200000) throw new Error('أعداد القنوات في الملف غير منطقية');
-    var chanStart = d.length - DB15_REC * total;
-    if (chanStart < 0x20) throw new Error('حجم الملف لا يطابق بياناته');
-    var tpStart = chanStart - DB15_TP_REC * nTP;
-    if (tpStart < 0x20) throw new Error('حجم الملف لا يطابق بياناته');
-    var model = { fmt: 'db15', bytes: d, nTP: nTP, nTV: nTV, nRadio: nRadio, nSat: nSat,
-      chanStart: chanStart, tpStart: tpStart, chs: [], dirty: {} };
+    var L = db15Layout(d, nTP, nTV, nRadio, nSat);
+    var chanStart = d.length - L.chRec * total;
+    if (chanStart < 0x10) throw new Error('حجم الملف لا يطابق بياناته');
+    var tpStart = chanStart - L.tpRec * nTP;
+    if (tpStart < 0x10) throw new Error('حجم الملف لا يطابق بياناته');
+    var satStart = tpStart - L.satRec * nSat;
+    if (satStart < 0x10) throw new Error('حجم الملف لا يطابق بياناته');
+    var satNames = [];
+    if (L.satTable) {
+      for (var s = 0; s < nSat; s++) {
+        var so = satStart + L.satRec * s + L.satNameOff;
+        satNames.push(decodeIso6(readRawName(d, so, L.satNameLen)).trim());
+      }
+    }
+    var model = { fmt: 'db15', layout: L.id, bytes: d, nTP: nTP, nTV: nTV, nRadio: nRadio, nSat: nSat,
+      chanStart: chanStart, tpStart: tpStart, tpRec: L.tpRec, chRec: L.chRec,
+      nameOff: L.nameOff, nameLen: L.nameLen, satNames: satNames, chs: [], dirty: {} };
     for (var i = 0; i < total; i++) {
-      var off = chanStart + DB15_REC * i;
-      var nOff = off + DB15_NAME_OFF;
-      var raw = [];
-      for (var k = 0; k < DB15_NAME_LEN && d[nOff + k] !== 0; k++) raw.push(d[nOff + k]);
-      var name = decodeIso6(raw);
+      var off = chanStart + L.chRec * i;
+      var nOff = off + L.nameOff;
+      var raw = readRawName(d, nOff, L.nameLen);
+      var pfx = L.satTable ? splitCtrl(raw) : 0;
+      var name = decodeDb15Name(raw.slice(pfx));
       var tpi = u16(d, off + 0x2C);
       var sat = '', freq = 0, sr = 0;
       if (tpi < nTP) {
-        var t = tpStart + DB15_TP_REC * tpi;
-        var sn = '';
-        for (var q = 0; q < 16 && d[t + q] !== 0; q++) sn += String.fromCharCode(d[t + q]);
-        sat = sn.trim();
-        freq = u16(d, t + 16); sr = u16(d, t + 18);
+        var t = tpStart + L.tpRec * tpi;
+        if (L.satTable) {
+          var si = u16(d, t + L.tpSatOff);
+          sat = satNames[si] || '';
+          freq = u16(d, t + L.tpFreqOff); sr = u16(d, t + L.tpSrOff);
+        } else {
+          sat = decodeIso6(readRawName(d, t, L.tpNameLen)).trim();
+          freq = u16(d, t + L.tpFreqOff); sr = u16(d, t + L.tpSrOff);
+        }
       }
       model.chs.push({
         i: i, TVType: (i < nTV) ? 'TV' : 'Radio', Index: i - (i < nTV ? 0 : nTV),
-        Name: name, _off: nOff, _sat: sat, _freq: freq, _sr: sr,
+        Name: name, _off: off, _nameOff: nOff, _pre: raw.slice(0, pfx),
+        _room: L.nameLen - pfx, _tpi: tpi, _sat: sat, _freq: freq, _sr: sr,
         _vpid: u32(d, off + 0x38), _apid: u32(d, off + 0x40), _sid: u16(d, off + 0x2E),
-        _rec: d.slice(off, off + DB15_REC),
+        _rec: d.slice(off, off + L.chRec),
         Hide: 0, Lock: 0, Skip: 0, _ro: (name.indexOf('\uFFFD') > -1)
       });
     }
     return model;
+  }
+
+  // بيكتب اسم قناة داخل سجل (بعد بايتات التحكّم الأصلية، والباقي أصفار)
+  function writeDb15Name(d, ch, name) {
+    var enc = encodeIso6(name);
+    if (!enc) throw new Error('اسم "' + name + '" فيه حرف مش مدعوم في ترميز صن بلص');
+    var pre = ch._pre || [];
+    var room = (ch._room || DB15_NAME_LEN);
+    if (enc.length > room) throw new Error('الاسم أطول من ' + room + ' بايت');
+    for (var k = 0; k < pre.length + room; k++) {
+      var v = 0;
+      if (k < pre.length) v = pre[k];
+      else if (k - pre.length < enc.length) v = enc[k - pre.length];
+      d[ch._nameOff + k] = v;
+    }
   }
 
   // بترتّب سجلات القنوات من جديد حسب ترتيب model.chs (مع الأسماء المعدّلة)
@@ -713,60 +799,58 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
   // الناتج بيبقى مطابق للأصل بايت-ببايت (مع الأسماء المعدّلة).
   function rebuildDb15(model) {
     if (model.fmt !== 'db15') throw new Error('rebuildDb15 بيشتغل على db15 بس');
-    var src = model.bytes;
+    var src = model.bytes, R = model.chRec;
     var n = model.chs.length;
     // 1) نبدأ من نسخة، ونكتب الأسماء المعدّلة في مكانها القديم الأول
     var base = new Uint8Array(src);
     for (var i = 0; i < n; i++) {
       var ch = model.chs[i];
-      if (!ch._edited) continue;
-      var enc = encodeIso6(ch.Name);
-      if (!enc) throw new Error('اسم "' + ch.Name + '" فيه حرف مش مدعوم في ترميز صن بلص');
-      if (enc.length > DB15_NAME_LEN) throw new Error('الاسم أطول من ' + DB15_NAME_LEN + ' بايت');
-      for (var k = 0; k < DB15_NAME_LEN; k++) base[ch._off + k] = (k < enc.length) ? enc[k] : 0;
+      if (ch._edited) writeDb15Name(base, ch, ch.Name);
     }
     // 2) نجمع السجلات بترتيبها الجديد
     var recs = [];
     var tv = 0, rd = 0;
     for (var j = 0; j < n; j++) {
       var c = model.chs[j];
-      recs.push(base.subarray(c._off - DB15_NAME_OFF, c._off - DB15_NAME_OFF + DB15_REC));
+      recs.push(base.subarray(c._off, c._off + R));
       if (c.TVType === 'TV') tv++; else rd++;
     }
     if (tv + rd !== n) throw new Error('عدد القنوات مش مظبوط');
     // 3) نكتب السجلات في نفس المنطقة
     var out = new Uint8Array(base);         // نفس الحجم: ترتيب بس
-    for (var m = 0; m < n; m++) out.set(recs[m], model.chanStart + DB15_REC * m);
+    for (var m = 0; m < n; m++) out.set(recs[m], model.chanStart + R * m);
     // 4) تحديث أعداد التلفزيون/الراديو في الهيدر
     writeU32(out, DB15_HDR + 8, tv);
     writeU32(out, DB15_HDR + 12, rd);
     model.bytes = out;
     for (var q = 0; q < n; q++) {
       var cc = model.chs[q];
-      cc._off = model.chanStart + DB15_REC * q;
+      cc._off = model.chanStart + R * q;
+      cc._nameOff = cc._off + model.nameOff;
       cc.i = q;
       cc.TVType = (q < tv) ? 'TV' : 'Radio';
       cc.Index = (q < tv) ? q : (q - tv);
       cc._edited = false;
-      cc._rec = out.slice(cc._off - DB15_NAME_OFF, cc._off - DB15_NAME_OFF + DB15_REC);
+      cc._rec = out.slice(cc._off, cc._off + R);
     }
     model.nTV = tv; model.nRadio = rd;
     return out;
   }
 
-  // حذف قناة من db15: بيشيل سجلها ويقلّل العدد. بترجّع ملف جديد أصغر بـ88 بايت.
+  // حذف قناة من db15: بيشيل سجلها ويقلّل العدد. بترجّع ملف جديد أصغر بسجل واحد.
   function deleteDb15Channel(model, ch) {
     var idx = model.chs.indexOf(ch);
     if (idx < 0) throw new Error('القناة مش موجودة');
+    var R = model.chRec;
     model.chs.splice(idx, 1);
     var base = new Uint8Array(model.bytes);
     var head = base.subarray(0, model.chanStart);
-    var tail = new Uint8Array(head.length + DB15_REC * model.chs.length);
+    var tail = new Uint8Array(head.length + R * model.chs.length);
     tail.set(head, 0);
     var tv = 0, rd = 0;
     for (var i = 0; i < model.chs.length; i++) {
       var c = model.chs[i];
-      tail.set(base.subarray(c._off - DB15_NAME_OFF, c._off - DB15_NAME_OFF + DB15_REC), model.chanStart + DB15_REC * i);
+      tail.set(base.subarray(c._off, c._off + R), model.chanStart + R * i);
       if (c.TVType === 'TV') tv++; else rd++;
     }
     writeU32(tail, DB15_HDR + 8, tv);
@@ -774,10 +858,11 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
     model.bytes = tail;
     for (var q = 0; q < model.chs.length; q++) {
       var cc = model.chs[q];
-      cc._off = model.chanStart + DB15_REC * q;
+      cc._off = model.chanStart + R * q;
+      cc._nameOff = cc._off + model.nameOff;
       cc.i = q; cc.TVType = (q < tv) ? 'TV' : 'Radio';
       cc.Index = (q < tv) ? q : (q - tv);
-      cc._rec = tail.slice(cc._off - DB15_NAME_OFF, cc._off - DB15_NAME_OFF + DB15_REC);
+      cc._rec = tail.slice(cc._off, cc._off + R);
     }
     model.nTV = tv; model.nRadio = rd;
     return tail;
@@ -789,10 +874,7 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
     for (var i = 0; i < model.chs.length; i++) {
       var ch = model.chs[i];
       if (!ch._edited) continue;
-      var enc = encodeIso6(ch.Name);
-      if (!enc) throw new Error('اسم "' + ch.Name + '" فيه حرف مش مدعوم في ترميز صن بلص');
-      if (enc.length > DB15_NAME_LEN) throw new Error('الاسم أطول من ' + DB15_NAME_LEN + ' بايت');
-      for (var k = 0; k < DB15_NAME_LEN; k++) out[ch._off + k] = (k < enc.length) ? enc[k] : 0;
+      writeDb15Name(out, ch, ch.Name);
     }
     return out;
   }
@@ -822,7 +904,7 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
     }
     var s = { fmt: model.fmt, tv: tv, radio: rd, total: model.chs.length,
       hidden: hidden, locked: locked, skipped: skipped };
-    if (model.fmt === 'db15') { s.sats = model.nSat; s.tps = model.nTP; }
+    if (model.fmt === 'db15') { s.sats = model.nSat; s.tps = model.nTP; s.layout = model.layout; }
     else { s.sats = model.sats.length; s.tps = model.tps.length; }
     return s;
   }
@@ -940,6 +1022,10 @@ $('#file').onchange=function(e){
         toast('الصيغة دي لسه مش مدعومة: '+F[s.format].label); return;
       }
       state.model=m; state.fmt=m.fmt; state.fileName=f.name; state.undo=[]; state.edits=0;
+      if(m.fmt==='db15'){
+        var chk=SatCore.rebuildDb15(m);
+        if(!sameBytes(chk, bytes)) toast('تحذير: الملف ده لو اتحفظ ممكن ما يطلعش مطابق للأصل — خُد نسخة من ملفك قبل أي تعديل');
+      }
       enterEditor();
       toast('اتفتح: '+SatCore.stats(m).total+' قناة');
     }catch(err){ toast(err.message||'الملف ده مش صيغة أعرف أقراها'); }
@@ -981,7 +1067,10 @@ function enterEditor(){ show('#scrEdit'); state.filter='all'; state.q=''; $('#q'
   var note=$('#fmtNote');
   if(isDb15()){
     note.classList.remove('hidden');
-    note.textContent='صن بلص db15: تعديل الأسماء شغال، والترتيب والحذف شغالين (تجريبي — جرّب على ريسيفرك وأنت حافظ نسخة). الإخفاء والقفل لسه مش مدعومين.';
+    var lay = (state.model.layout==='B')
+      ? 'تركيب الملف: هيدر 24 · قمر 36 · تردد 36 · قناة 92'
+      : 'تركيب الملف: تردد 32 · قناة 88';
+    note.textContent='صن بلص db15 — '+lay+'. تعديل الأسماء والترتيب شغال. لو حفظت من غير تعديل الملف بينزل مطابق للأصل بالبايت. الإخفاء والقفل لسه مش مدعومين في db15.';
   }else{ note.classList.add('hidden'); }
   renderStats(); renderList(); }
 
@@ -1024,6 +1113,11 @@ function rowHtml(c){
     '<div class="flags">'+flags+'</div></div>';
 }
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function sameBytes(a,b){
+  if(a.length!==b.length) return false;
+  for(var i=0;i<a.length;i++) if(a[i]!==b[i]) return false;
+  return true;
+}
 
 var cur=[];
 state.view='list';
@@ -1140,10 +1234,10 @@ function openChannel(c){
 }
 function nameBytes(){
   var v=$('#shName').value, enc=SatCore.encodeIso6(v);
-  var n=enc?enc.length:'—';
+  var room=(active&&active._room)?active._room:SatCore.DB15_NAME_LEN;
   var el=$('#byteHint');
-  el.textContent='الاسم: '+(enc?enc.length+' بايت من '+SatCore.DB15_NAME_LEN:(v.length+' حرف — فيه حرف مش مدعوم في صن بلص'));
-  el.style.color = (!enc || (enc && enc.length>SatCore.DB15_NAME_LEN)) ? '#ff9aa2' : '#8ba0b5';
+  el.textContent='الاسم: '+(enc?enc.length+' بايت من '+room:(v.length+' حرف — فيه حرف مش مدعوم في صن بلص'));
+  el.style.color = (!enc || (enc && enc.length>room)) ? '#ff9aa2' : '#8ba0b5';
 }
 $('#shName').addEventListener('input',function(){ if(isDb15()) nameBytes(); });
 function bump(){state.edits++;renderStats();renderList()}
@@ -1157,8 +1251,9 @@ $('#shApply').onclick=function(){
   var newName=$('#shName').value;
   if(isDb15()){
     var enc=SatCore.encodeIso6(newName);
+    var room=(c._room||SatCore.DB15_NAME_LEN);
     if(!enc){ toast('الاسم فيه حرف مش موجود في ترميز صن بلص (جرّب حروف عربية أو إنجليزي أو أرقام)'); return; }
-    if(enc.length>SatCore.DB15_NAME_LEN){ toast('الاسم أطول من '+SatCore.DB15_NAME_LEN+' بايت'); return; }
+    if(enc.length>room){ toast('الاسم أطول من '+room+' بايت'); return; }
     if(newName!==c.Name){ SatCore.setName(state.model,c,newName); bump(); toast('تم التعديل'); }
     closeSheets(); return;
   }
