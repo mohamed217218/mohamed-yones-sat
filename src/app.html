@@ -375,6 +375,21 @@ select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);
   </div>
 </div>
 
+<!-- شيت التفعيل -->
+<div class="sheet" id="sheetAct">
+  <div class="grab"></div>
+  <h3>تفعيل النسخة</h3>
+  <div class="sub">الفتح والتعديل مجانيين. الحفظ والتنزيل بيتفتحوا بكود التفعيل.</div>
+  <div class="field">
+    <label>كود التفعيل</label>
+    <input id="licCode" type="text" placeholder="الصق الكود هنا" autocomplete="off" spellcheck="false">
+  </div>
+  <div class="note" id="licMsg">رقم الجهاز: <b id="licDev">—</b></div>
+  <div class="acts" style="grid-template-columns:1fr">
+    <button class="btn save" id="licGo">فعّل</button>
+  </div>
+</div>
+
 <div class="sheet" id="sheetUpd">
   <div class="grab"></div>
   <h3>تحديث الترددات</h3>
@@ -418,7 +433,7 @@ function toast(msg,undoFn){
 }
 function show(id){['#scrHome','#scrEdit','#scrTools','#scrLib'].forEach(function(s){$(s).classList.add('hidden')});$(id).classList.remove('hidden');window.scrollTo(0,0)}
 function openSheet(id){$('#scrim').classList.add('on');$(id).classList.add('on')}
-function closeSheets(){$('#scrim').classList.remove('on');$('#sheetCh').classList.remove('on');$('#sheetSave').classList.remove('on')}
+function closeSheets(){$('#scrim').classList.remove('on');$('#sheetCh').classList.remove('on');$('#sheetSave').classList.remove('on');$('#sheetAct').classList.remove('on')}
 $('#scrim').onclick=closeSheets;
 
 /* ---------- الصيغ ---------- */
@@ -977,7 +992,80 @@ $('#updGo').onclick=function(){
 };
 
 /* ---------- حفظ ---------- */
+
+/* ---------- الترخيص: كود موقّع، تحقق محلي بالمفتاح العام، مفيش أي سيرفر ---------- */
+var LIC_PUB={"kty": "EC", "x": "vePqSiONgqEZCx4MgU6aIleKyPAVKnv10r9XylJI3wc", "y": "pL8rs3XKC9ezcPDiPp5e1xSHdwWU4bAH9hcFA0Om7hY", "crv": "P-256"};
+var licState={code:'',ok:false,p:null};
+function deviceId(){
+  var k='mysat_dev', v=null;
+  try{ v=localStorage.getItem(k) }catch(e){}
+  if(!v){
+    var a=new Uint8Array(5); crypto.getRandomValues(a);
+    v=Array.prototype.map.call(a,function(x){return ('0'+x.toString(16)).slice(-2)}).join('').toUpperCase();
+    try{ localStorage.setItem(k,v) }catch(e){}
+  }
+  return v;
+}
+function b64uBytes(t){
+  t=String(t).replace(/-/g,'+').replace(/_/g,'/');
+  while(t.length%4) t+='=';
+  var bin=atob(t), out=new Uint8Array(bin.length);
+  for(var i=0;i<bin.length;i++) out[i]=bin.charCodeAt(i);
+  return out;
+}
+function verifyLic(code){
+  var parts=String(code||'').trim().split('.');
+  if(parts.length!==2) return Promise.resolve({ok:false,msg:'صيغة الكود غلط'});
+  if(!(window.crypto&&crypto.subtle)) return Promise.resolve({ok:false,msg:'المتصفح ده مش بيدعم التحقق — افتح التطبيق من لينك https'});
+  return crypto.subtle.importKey('jwk',LIC_PUB,{name:'ECDSA',namedCurve:'P-256'},false,['verify'])
+    .then(function(key){
+      return crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key,b64uBytes(parts[1]),new TextEncoder().encode(parts[0]));
+    })
+    .then(function(ok){
+      if(!ok) return {ok:false,msg:'الكود مش صحيح'};
+      var p=JSON.parse(new TextDecoder().decode(b64uBytes(parts[0])));
+      if(p.dev && p.dev!==deviceId()) return {ok:false,msg:'الكود ده مربوط بجهاز تاني'};
+      var today=new Date().toISOString().slice(0,10);
+      if(p.exp && p.exp<today) return {ok:false,msg:'الكود انتهى — محتاج كود جديد'};
+      return {ok:true,p:p};
+    })
+    .catch(function(){ return {ok:false,msg:'الكود مش مفهوم'} });
+}
+function licSet(code,r){
+  licState={code:code,ok:true,p:r.p||{}};
+  try{ localStorage.setItem('mysat_lic',code) }catch(e){}
+}
+function licClear(){
+  licState={code:'',ok:false,p:null};
+  try{ localStorage.removeItem('mysat_lic') }catch(e){}
+}
+function requireLic(){
+  if(licState.ok) return true;
+  $('#licDev').textContent=deviceId();
+  $('#licMsg').innerHTML='رقم الجهاز: <b>'+deviceId()+'</b>';
+  $('#licCode').value='';
+  openSheet('#sheetAct');
+  return false;
+}
+$('#licGo').onclick=function(){
+  var code=$('#licCode').value.trim();
+  if(!code){ $('#licMsg').textContent='الصق الكود الأول'; return; }
+  $('#licMsg').textContent='بنتحقق من الكود...';
+  verifyLic(code).then(function(r){
+    if(!r.ok){ $('#licMsg').textContent=r.msg; return; }
+    licSet(code,r);
+    closeSheets();
+    toast('اتفعّل'+(r.p.exp?(' لحد '+r.p.exp):''));
+  });
+};
+(function(){
+  var saved=null;
+  try{ saved=localStorage.getItem('mysat_lic') }catch(e){}
+  if(saved) verifyLic(saved).then(function(r){ if(r.ok) licSet(saved,r); else licClear(); });
+})();
+
 $('#btnSave').onclick=function(){
+  if(!requireLic()) return;
   var s=SatCore.stats(state.model);
   var base=(state.fileName||'قنوات').replace(/\.[^.]+$/,'');
   var db=isDb15();
@@ -1016,6 +1104,7 @@ $('#svGo').onclick=function(){
 /* ---------- تحويل ودمج ---------- */
 var tools={A:null,B:null,C:null,T:null};
 function download(blob,name){
+  if(!requireLic()) return;
   var a=document.createElement('a');
   a.href=URL.createObjectURL(blob); a.download=name;
   document.body.appendChild(a); a.click();
