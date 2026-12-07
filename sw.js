@@ -1,5 +1,5 @@
 /* Service Worker — يخلّي التطبيق يفتح ويشتغل من غير نت */
-var CACHE = 'mysat-v1';
+var CACHE = 'mysat-v2';
 var ASSETS = ['./', './index.html', './manifest.webmanifest',
   './icon-192.png', './icon-512.png'];
 
