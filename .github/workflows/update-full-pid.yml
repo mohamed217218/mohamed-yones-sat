@@ -1,0 +1,35 @@
+name: Update full-PID satellite feed
+
+on:
+  schedule:
+    - cron: "15 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-full-pid
+  cancel-in-progress: false
+
+jobs:
+  update-full-pid:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch and validate satellite service tables
+        run: python scripts/update_full_pid.py --output data/full-pid.json
+      - name: Commit feed only when it changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/full-pid.json
+          if git diff --cached --quiet; then
+            echo "full-pid.json is unchanged"
+          else
+            git commit -m "data: refresh full PID satellite feed"
+            git push
+          fi
